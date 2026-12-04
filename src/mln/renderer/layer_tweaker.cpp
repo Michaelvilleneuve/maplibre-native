@@ -1,4 +1,6 @@
 #include <mln/renderer/layer_tweaker.hpp>
+#include <mln/gfx/context.hpp>
+#include <mln/gfx/drawable.hpp>
 
 #include <mln/map/transform_state.hpp>
 #include <mln/renderer/render_tree.hpp>
@@ -6,6 +8,7 @@
 #include <mln/shaders/layer_ubo.hpp>
 #include <mln/style/layer_properties.hpp>
 #include <mln/util/containers.hpp>
+#include <mln/util/convert.hpp>
 #include <mln/util/mat4.hpp>
 
 #include <cmath>
@@ -105,6 +108,66 @@ mat4 LayerTweaker::getTileMatrix(const UnwrappedTileID& tileID,
 }
 
 uint64_t LayerTweaker::propertiesEpoch = 0;
+
+ProjectionData LayerTweaker::getProjectionData(const UnwrappedTileID& tileID,
+                                               const PaintParameters& parameters,
+                                               const std::array<float, 2>& translation,
+                                               style::TranslateAnchorType anchor,
+                                               bool nearClipped,
+                                               bool inViewportPixelUnits,
+                                               const gfx::Drawable& drawable,
+                                               bool aligned,
+                                               bool renderToTerrain,
+                                               bool* renderingToTerrain) {
+    auto data = parameters.state.getProjectionDataForMatrix(tileID,
+                                                            getTileMatrix(tileID,
+                                                                          parameters,
+                                                                          translation,
+                                                                          anchor,
+                                                                          nearClipped,
+                                                                          inViewportPixelUnits,
+                                                                          drawable,
+                                                                          aligned,
+                                                                          renderToTerrain,
+                                                                          renderingToTerrain));
+    if (!inViewportPixelUnits) {
+        data.translate = util::cast<double>(
+            RenderTile::tileUnitTranslation(tileID, translation, anchor, parameters.state));
+    }
+    // No per-layer depth offset: every backend now takes the layer's depth from the OpenGL-style depth range
+    // (#4868), so `depthOffset` stays 0 here as the Mercator matrix no longer bakes one either.
+    return data;
+}
+
+shaders::ProjectionUBO LayerTweaker::toProjectionUBO(const ProjectionData& data) {
+    return {.matrix = util::cast<float>(data.mainMatrix),
+            .fallback_matrix = util::cast<float>(data.fallbackMatrix),
+            .tile_mercator_coords = util::cast<float>(data.tileMercatorCoords),
+            .clipping_plane = util::cast<float>(data.clippingPlane),
+            .projection_transition = static_cast<float>(data.projectionTransition),
+            .depth_offset = static_cast<float>(data.depthOffset),
+            .translate = util::cast<float>(data.translate)};
+}
+
+float LayerTweaker::globeExtrudeScale(const UnwrappedTileID& tileID, float zoom, double latitudeScale) {
+    return static_cast<float>(tileID.pixelsToTileUnits(1.0f, zoom) /
+                              (util::EXTENT * static_cast<double>(1ull << tileID.canonical.z)) * util::M2PI *
+                              latitudeScale);
+}
+
+#if MLN_UBO_CONSOLIDATION
+void LayerTweaker::uploadProjectionUBOs(gfx::UniformBufferArray& layerUniforms,
+                                        const std::vector<shaders::ProjectionUBO>& ubos,
+                                        gfx::Context& context) {
+    const size_t size = sizeof(shaders::ProjectionUBO) * ubos.size();
+    if (!projectionUniformBuffer || projectionUniformBuffer->getSize() < size) {
+        projectionUniformBuffer = context.createUniformBuffer(ubos.data(), size, false, true);
+    } else {
+        projectionUniformBuffer->update(ubos.data(), size);
+    }
+    layerUniforms.set(shaders::idProjectionUBO, projectionUniformBuffer);
+}
+#endif
 
 void LayerTweaker::updateProperties(Immutable<style::LayerProperties> newProps) {
     evaluatedProperties = std::move(newProps);

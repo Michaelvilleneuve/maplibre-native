@@ -82,9 +82,14 @@ void main() {
     // of this vertex.
     mediump vec2 dist = outset * a_extrude * scale;
 
+#ifdef PROJECTION_GLOBE
+    vec4 projected_extrude = u_projection_fallback_matrix * vec4(dist / u_ratio, 0.0, 0.0);
+    gl_Position = projectTile(pos, pos) + projected_extrude;
+#else
     vec4 projected_extrude = u_matrix * vec4(dist / u_ratio, 0.0, 0.0);
-    gl_Position = u_matrix * vec4(pos, 0.0, 1.0) + projected_extrude;
+    gl_Position = projectTileWithMatrix(u_matrix, pos, pos) + projected_extrude;
     gl_Position = apply_drape_transform(gl_Position, u_matrix, u_drape_tile);
+#endif
 
     // calculate how much the perspective view squishes or stretches the extrude
     float extrude_length_without_perspective = length(dist);

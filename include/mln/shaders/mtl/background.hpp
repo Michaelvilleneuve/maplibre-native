@@ -97,12 +97,17 @@ struct FragmentStage {
 FragmentStage vertex vertexMain(VertexStage in [[stage_in]],
                                 device const uint32_t& uboIndex [[buffer(idGlobalUBOIndex)]],
                                 device const GlobalPaintParamsUBO& paintParams [[buffer(idGlobalPaintParamsUBO)]],
-                                device const BackgroundDrawableUnionUBO* drawableVector [[buffer(idBackgroundDrawableUBO)]]) {
+                                device const BackgroundDrawableUnionUBO* drawableVector [[buffer(idBackgroundDrawableUBO)]],
+                                device const ProjectionUBO* projectionVector [[buffer(idProjectionUBO)]]) {
 
     device const BackgroundDrawableUBO& drawable = drawableVector[uboIndex].backgroundDrawableUBO;
 
     return {
-        .position = apply_drape_transform(drawable.matrix * float4(float2(in.position.xy), 0, 1), drawable.matrix, paintParams.drape_tile)
+#if defined(PROJECTION_GLOBE)
+        .position = projectTile(float2(in.position.xy), float2(in.position.xy), projectionVector[uboIndex])
+#else
+        .position = apply_drape_transform(projectTileWithMatrix(drawable.matrix, float2(in.position.xy), float2(in.position.xy)), drawable.matrix, paintParams.drape_tile)
+#endif
     };
 }
 
@@ -144,6 +149,7 @@ FragmentStage vertex vertexMain(VertexStage in [[stage_in]],
                                 device const uint32_t& uboIndex [[buffer(idGlobalUBOIndex)]],
                                 device const GlobalPaintParamsUBO& paintParams [[buffer(idGlobalPaintParamsUBO)]],
                                 device const BackgroundDrawableUnionUBO* drawableVector [[buffer(idBackgroundDrawableUBO)]],
+                                device const ProjectionUBO* projectionVector [[buffer(idProjectionUBO)]],
                                 device const BackgroundPatternPropsUBO& props [[buffer(idBackgroundPropsUBO)]]) {
 
     device const BackgroundPatternDrawableUBO& drawable = drawableVector[uboIndex].backgroundPatternDrawableUBO;
@@ -160,7 +166,11 @@ FragmentStage vertex vertexMain(VertexStage in [[stage_in]],
                                          drawable.tile_units_to_pixels,
                                          pos);
     return {
-        .position = apply_drape_transform(drawable.matrix * float4(float2(in.position.xy), 0, 1), drawable.matrix, paintParams.drape_tile),
+#if defined(PROJECTION_GLOBE)
+        .position = projectTile(float2(in.position.xy), float2(in.position.xy), projectionVector[uboIndex]),
+#else
+        .position = apply_drape_transform(projectTileWithMatrix(drawable.matrix, float2(in.position.xy), float2(in.position.xy)), drawable.matrix, paintParams.drape_tile),
+#endif
         .pos_a = pos_a,
         .pos_b = pos_b,
     };

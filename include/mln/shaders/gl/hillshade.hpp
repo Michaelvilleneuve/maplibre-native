@@ -31,8 +31,12 @@ layout (std140) uniform HillshadeDrawableUBO {
 out vec2 v_pos;
 
 void main() {
-    gl_Position = u_matrix * vec4(a_pos, 0, 1);
+#ifdef PROJECTION_GLOBE
+    gl_Position = projectTile(a_pos, a_pos);
+#else
+    gl_Position = projectTileWithMatrix(u_matrix, a_pos, a_pos);
     gl_Position = apply_drape_transform(gl_Position, u_matrix, u_drape_tile);
+#endif
     v_pos = a_texture_pos / 8192.0;
 }
 )";

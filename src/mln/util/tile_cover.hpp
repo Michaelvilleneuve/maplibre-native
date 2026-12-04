@@ -51,15 +51,20 @@ public:
 };
 
 struct TileCoverParameters {
-    TransformState transformState;
+    /// Must outlive these parameters.
+    const TransformState& transformState;
     double tileLodMinRadius = 3;
     double tileLodScale = 1;
     double tileLodPitchThreshold = (60.0 / 180.0) * std::numbers::pi;
     TileLodMode tileLodMode = TileLodMode::Default;
+    /// The zoom the source loads at the center of the view, shifted for its tile size and not yet clamped to its
+    /// zoom range; the globe's level of detail falls off from it, as GL JS's does.
+    std::optional<double> requestedZoom = std::nullopt;
     /// Round the per-tile zoom rather than flooring it, as `coveringZoomLevel` does for the
     /// nominal zoom. GL JS carries the same distinction as `roundZoom`, set by raster and
     /// video sources. Only `TileLodMode::Adaptive` chooses a zoom per tile, so only it reads
-    /// this.
+    /// this. The globe's cover reads it too: whether the source rounds zooms to whole tiles, as
+    /// raster sources do, instead of flooring them.
     bool roundZoom = false;
     /// Cover no more than this many tiles: the ones whose centers lie nearest `tileLimitOrigin`,
     /// which come back in that order. The cover is walked nearest first and stops at the limit,

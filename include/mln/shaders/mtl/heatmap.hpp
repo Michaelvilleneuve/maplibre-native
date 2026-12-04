@@ -31,9 +31,14 @@ struct alignas(16) HeatmapDrawableUBO {
     /* 116 */ float dem_exaggeration;
     /* 120 */ float dem_enabled;
     /* 124 */ float units_to_pixels_y;
-    /* 128 */
+
+    /* 128 */ float globe_extrude_scale;
+    /* 132 */ float pad1;
+    /* 136 */ float pad2;
+    /* 140 */ float pad3;
+    /* 144 */
 };
-static_assert(sizeof(HeatmapDrawableUBO) == 8 * 16, "wrong size");
+static_assert(sizeof(HeatmapDrawableUBO) == 9 * 16, "wrong size");
 
 /// Evaluated properties that do not depend on the tile
 struct alignas(16) HeatmapEvaluatedPropsUBO {
@@ -89,6 +94,7 @@ constant const float ZERO = 1.0 / 255.0 / 16.0;
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
                                 device const uint32_t& uboIndex [[buffer(idGlobalUBOIndex)]],
                                 device const HeatmapDrawableUBO* drawableVector [[buffer(idHeatmapDrawableUBO)]],
+                                device const ProjectionUBO* projectionVector [[buffer(idProjectionUBO)]],
                                 device const HeatmapEvaluatedPropsUBO& props [[buffer(idHeatmapEvaluatedPropsUBO)]],
                                 texture2d<float, access::sample> demTexture [[texture(0)]],
                                 sampler demSampler [[sampler(0)]],
@@ -145,7 +151,14 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
                                     drawable.dem_exaggeration,
                                     drawable.dem_enabled);
 
+#if defined(PROJECTION_GLOBE)
+    const float3 center_vector = projectToSphere(center, float2(0.0, 0.0), projectionVector[uboIndex]);
+    const float3 corner_vector = globeRotateVector(center_vector, extrude * radius * drawable.globe_extrude_scale);
+    const float4 position = interpolateProjection(center + scaled_extrude, corner_vector, ele, projectionVector[uboIndex]);
+#else
     const float4 pos = float4(center + scaled_extrude, ele, 1);
+    const float4 position = drawable.matrix * pos;
+#endif
 
     // A kernel whose centre is behind terrain adds nothing to the density texture
     const float visibility = calculate_visibility(drawable.matrix * float4(center, ele, 1),
@@ -155,7 +168,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
                                                   drawable.units_to_pixels_y);
 
     return {
-        .position    = drawable.matrix * pos,
+        .position    = position,
         .weight      = weight,
         .extrude     = extrude,
         .visibility  = visibility,

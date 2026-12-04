@@ -67,14 +67,21 @@ struct GlobalPaintParamsUBO {
 
 @group(0) @binding(1) var<uniform> globalIndex: GlobalIndexUBO;
 @group(0) @binding(2) var<storage, read> drawableVector: array<RasterDrawableUBO>;
-@group(0) @binding(4) var<uniform> props: RasterEvaluatedPropsUBO;
+@group(0) @binding(4) var<storage, read> projectionVector: array<ProjectionUBO>;
+@group(0) @binding(5) var<uniform> props: RasterEvaluatedPropsUBO;
 
 @vertex
 fn main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     let drawable = drawableVector[globalIndex.value];
-    let raw_clip = drawable.matrix * vec4<f32>(f32(in.position.x), f32(in.position.y), 0.0, 1.0);
+#ifdef PROJECTION_GLOBE
+    let pos = vec2<f32>(f32(in.position.x), f32(in.position.y));
+    let clip = projectTileWithPoles(pos, pos, projectionVector[globalIndex.value]);
+#else
+    let pos = vec2<f32>(f32(in.position.x), f32(in.position.y));
+    let raw_clip = projectTileWithMatrix(drawable.matrix, pos, pos);
     let clip = apply_drape_transform(raw_clip, drawable.matrix, paintParams.drape_tile);
+#endif
     out.position = clip;
 
     let tex = vec2<f32>(f32(in.texcoord.x), f32(in.texcoord.y));
@@ -107,7 +114,7 @@ struct RasterEvaluatedPropsUBO {
     pad2: f32,
 };
 
-@group(0) @binding(4) var<uniform> props: RasterEvaluatedPropsUBO;
+@group(0) @binding(5) var<uniform> props: RasterEvaluatedPropsUBO;
 @group(1) @binding(0) var texture_sampler: sampler;
 @group(1) @binding(1) var image0: texture_2d<f32>;
 @group(1) @binding(2) var image1: texture_2d<f32>;

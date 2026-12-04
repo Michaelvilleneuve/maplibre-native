@@ -26,6 +26,10 @@ layout (std140) uniform HeatmapDrawableUBO {
     highp float u_dem_exaggeration;
     lowp float u_dem_enabled;
     highp float u_units_to_pixels_y;
+    highp float u_globe_extrude_scale;
+    lowp float drawable_pad1;
+    lowp float drawable_pad2;
+    lowp float drawable_pad3;
 };
 
 uniform sampler2D u_dem;
@@ -96,9 +100,15 @@ mediump float radius = u_radius;
     // With 3D terrain on, lift the kernel to the terrain height at its centre
     float ele = get_elevation(center, u_dem, u_dem_coords, u_dem_unpack, u_dem_dim, u_dem_exaggeration, u_dem_enabled);
 
+#ifdef PROJECTION_GLOBE
+    vec3 center_vector = projectToSphere(center, vec2(0.0, 0.0));
+    vec3 corner_vector = globeRotateVector(center_vector, v_extrude * radius * u_globe_extrude_scale);
+    gl_Position = interpolateProjection(center + extrude, corner_vector, ele);
+#else
     vec4 pos = vec4(center + extrude, ele, 1);
 
     gl_Position = u_matrix * pos;
+#endif
 
     // A kernel whose centre is behind terrain adds nothing to the density texture
     v_visibility = calculate_visibility(u_matrix * vec4(center, ele, 1), u_depth, u_depth_enabled, u_units_to_pixels_y);

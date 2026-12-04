@@ -36,6 +36,18 @@ typedef struct MLNStyleLayerDrawingContext {
   MLNMatrix4 nearClippedProjectionMatrix;
   /// The 3D terrain’s exaggeration, or 0 when terrain is off.
   double terrainExaggeration;
+  /// Whether the map is drawn as a globe. The matrices above are then the Mercator projection the
+  /// globe blends towards; geometry meant to sit on the sphere goes through
+  /// `globeProjectionMatrix`.
+  BOOL globe;
+  /// 1 on the globe, 0 on Mercator, in between while the projection blends.
+  double projectionTransition;
+  /// Unit-sphere positions (x towards 90°E, y towards the north pole, z towards null island) to
+  /// clip space; on Mercator, the tile matrix of the world.
+  MLNMatrix4 globeProjectionMatrix;
+  /// The plane behind which sphere positions are on the far side of the globe:
+  /// `dot(position, xyz) + w < 0`.
+  double globeClippingPlane[4];
 } MLNStyleLayerDrawingContext;
 
 /// A style layer that is rendered by Metal code that you provide.

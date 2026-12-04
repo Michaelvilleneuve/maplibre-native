@@ -62,8 +62,12 @@ opacity = unpack_mix_vec2(a_opacity, u_opacity_t);
 lowp float opacity = u_opacity;
 #endif
 
-    gl_Position = u_matrix * vec4(a_pos, 0, 1);
+#ifdef PROJECTION_GLOBE
+    gl_Position = projectTile(a_pos, a_pos);
+#else
+    gl_Position = projectTileWithMatrix(u_matrix, a_pos, a_pos);
     gl_Position = apply_drape_transform(gl_Position, u_matrix, u_drape_tile);
+#endif
 }
 )";
     static constexpr const char* fragment = R"(layout (std140) uniform FillEvaluatedPropsUBO {

@@ -40,7 +40,11 @@ void main() {
     #pragma mapbox: initialize highp vec4 outline_color
     #pragma mapbox: initialize lowp float opacity
 
-    gl_Position = u_matrix * vec4(a_pos, 0, 1);
+#ifdef PROJECTION_GLOBE
+    gl_Position = projectTile(a_pos, a_pos);
+#else
+    gl_Position = projectTileWithMatrix(u_matrix, a_pos, a_pos);
     gl_Position = apply_drape_transform(gl_Position, u_matrix, u_drape_tile);
+#endif
     v_pos = (gl_Position.xy / gl_Position.w + 1.0) / 2.0 * u_world_size;
 }

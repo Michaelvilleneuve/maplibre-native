@@ -44,6 +44,10 @@ struct HeatmapDrawableUBO {
     dem_exaggeration: f32,
     dem_enabled: f32,
     units_to_pixels_y: f32,
+    globe_extrude_scale: f32,
+    pad1: f32,
+    pad2: f32,
+    pad3: f32,
 };
 
 struct HeatmapEvaluatedPropsUBO {
@@ -60,11 +64,12 @@ struct GlobalIndexUBO {
 
 @group(0) @binding(1) var<uniform> globalIndex: GlobalIndexUBO;
 @group(0) @binding(2) var<storage, read> drawableVector: array<HeatmapDrawableUBO>;
-@group(0) @binding(4) var<uniform> props: HeatmapEvaluatedPropsUBO;
 @group(1) @binding(0) var dem_sampler: sampler;
 @group(1) @binding(1) var dem_texture: texture_2d<f32>;
 @group(1) @binding(2) var depth_sampler: sampler;
 @group(1) @binding(3) var depth_texture: texture_2d<f32>;
+@group(0) @binding(4) var<storage, read> projectionVector: array<ProjectionUBO>;
+@group(0) @binding(5) var<uniform> props: HeatmapEvaluatedPropsUBO;
 
 const ZERO: f32 = 1.0 / 255.0 / 16.0;
 const GAUSS_COEF: f32 = 0.3989422804014327;
@@ -100,7 +105,13 @@ fn main(in: VertexInput) -> VertexOutput {
     // With 3D terrain on, lift the kernel to the terrain height at its centre
     let ele = get_elevation(base, dem_texture, dem_sampler, drawable.dem_coords, drawable.dem_unpack, drawable.dem_dim, drawable.dem_exaggeration, drawable.dem_enabled);
 
+#ifdef PROJECTION_GLOBE
+    let center_vector = projectToSphere(base, vec2<f32>(0.0, 0.0), projectionVector[globalIndex.value]);
+    let corner_vector = globeRotateVector(center_vector, extrude * radius * drawable.globe_extrude_scale);
+    out.position = interpolateProjection(base + scaled_extrude, corner_vector, ele, projectionVector[globalIndex.value]);
+#else
     out.position = drawable.matrix * vec4<f32>(base + scaled_extrude, ele, 1.0);
+#endif
     out.weight = weight;
     out.extrude = extrude;
     // A kernel whose centre is behind terrain adds nothing to the density texture
@@ -126,7 +137,7 @@ struct HeatmapEvaluatedPropsUBO {
 
 const GAUSS_COEF: f32 = 0.3989422804014327;
 
-@group(0) @binding(4) var<uniform> props: HeatmapEvaluatedPropsUBO;
+@group(0) @binding(5) var<uniform> props: HeatmapEvaluatedPropsUBO;
 
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {

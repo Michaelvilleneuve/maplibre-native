@@ -60,6 +60,10 @@ struct HeatmapDrawableUBO {
     float dem_exaggeration;
     float dem_enabled;
     float units_to_pixels_y;
+    float globe_extrude_scale;
+    float pad1;
+    float pad2;
+    float pad3;
 };
 
 layout(std140, set = LAYER_SET_INDEX, binding = idHeatmapDrawableUBO) readonly buffer HeatmapDrawableUBOVector {
@@ -70,6 +74,9 @@ layout(std140, set = LAYER_SET_INDEX, binding = idHeatmapDrawableUBO) readonly b
 // bindings must equal idHeatmapDEMTexture (= 2) and idHeatmapDepthTexture (= 3)
 layout(set = DRAWABLE_IMAGE_SET_INDEX, binding = 2) uniform sampler2D dem_sampler;
 layout(set = DRAWABLE_IMAGE_SET_INDEX, binding = 3) uniform sampler2D depth_sampler;
+layout(std140, set = LAYER_SET_INDEX, binding = idProjectionUBO) readonly buffer ProjectionUBOVector {
+    ProjectionUBO projection_ubo[];
+} projectionVector;
 
 layout(set = LAYER_SET_INDEX, binding = idHeatmapEvaluatedPropsUBO) uniform HeatmapEvaluatedPropsUBO {
     float weight;
@@ -127,7 +134,13 @@ void main() {
     // With 3D terrain on, lift the kernel to the terrain height at its centre
     const float ele = get_elevation(center, dem_sampler, drawable.dem_coords, drawable.dem_unpack, drawable.dem_dim, drawable.dem_exaggeration, drawable.dem_enabled);
 
+#ifdef PROJECTION_GLOBE
+    const vec3 center_vector = projectToSphere(center, vec2(0.0, 0.0), projectionVector.projection_ubo[constant.ubo_index]);
+    const vec3 corner_vector = globeRotateVector(center_vector, extrude * radius * drawable.globe_extrude_scale);
+    gl_Position = interpolateProjection(center + scaled_extrude, corner_vector, ele, projectionVector.projection_ubo[constant.ubo_index]);
+#else
     gl_Position = drawable.matrix * vec4(center + scaled_extrude, ele, 1);
+#endif
     gl_Position.y *= -1.0;
 
     // A kernel whose centre is behind terrain adds nothing to the density texture. The depth pass
