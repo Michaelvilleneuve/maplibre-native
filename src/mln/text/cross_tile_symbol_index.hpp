@@ -21,6 +21,8 @@ class SymbolInstance;
 class RenderLayer;
 class RenderTerrain;
 class SymbolBucket;
+class TileProjector;
+class TransformState;
 
 /// Tile-local point -> terrain elevation (exaggerated metres), as for the collision index.
 using SymbolElevationFn = std::function<float(const Point<float>&)>;
@@ -57,7 +59,7 @@ public:
     /// `getElevation` lifts the anchors onto the terrain for the viewport test of an overscaled
     /// tile; null tests them at sea level.
     bool addBucket(const OverscaledTileID&,
-                   const mat4& tileMatrix,
+                   const TileProjector&,
                    SymbolBucket&,
                    const SymbolElevationFn* getElevation = nullptr);
     bool removeStaleBuckets(const std::unordered_set<uint32_t>& currentIDs);
@@ -84,7 +86,10 @@ public:
 
     /// With terrain, the symbols of overscaled tiles are tested against the viewport at the
     /// terrain's height under them.
-    AddLayerResult addLayer(const RenderLayer& layer, float lng, const RenderTerrain* terrain = nullptr);
+    AddLayerResult addLayer(const RenderLayer& layer,
+                            float lng,
+                            const TransformState&,
+                            const RenderTerrain* terrain = nullptr);
     void pruneUnusedLayers(const std::set<std::string>&);
 
     void reset();

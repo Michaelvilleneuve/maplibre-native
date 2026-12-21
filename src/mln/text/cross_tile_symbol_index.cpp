@@ -1,11 +1,14 @@
 #include <mln/text/cross_tile_symbol_index.hpp>
 
 #include <mln/layout/symbol_instance.hpp>
+#include <mln/map/tile_projector.hpp>
 #include <mln/renderer/buckets/symbol_bucket.hpp>
 #include <mln/renderer/render_terrain.hpp>
 #include <mln/renderer/render_tile.hpp>
 #include <mln/tile/tile.hpp>
 #include <mln/util/instrumentation.hpp>
+
+#include <algorithm>
 
 namespace mln {
 
@@ -110,26 +113,37 @@ namespace {
 
 // On terrain the point is lifted to the ground under it: at sea level, ground high above it near
 // the camera projects far below where it is drawn, and its labels were dropped while on screen.
-bool isInVewport(const mat4& posMatrix, const Point<float>& point, const SymbolElevationFn* getElevation) {
-    vec4 p = {{point.x, point.y, getElevation ? (*getElevation)(point) : 0.0, 1}};
-    matrix::transformMat4(p, p, posMatrix);
+bool isInVewport(const TileProjector& projector, const Point<float>& point, const SymbolElevationFn* getElevation) {
+    const auto projected = projector.projectAsDrawn({point.x, point.y}, getElevation ? (*getElevation)(point) : 0.0);
+    const auto& p = projected.point;
 
     // buffer covers area of the next zoom level (current zoom - 1 covered area).
     constexpr double buffer = 1.0;
     constexpr double edge = 1.0 + buffer;
-    const double x = p[0] / p[3];
-    const double y = p[1] / p[3];
-    return (x > -edge && y > -edge && x < edge && y < edge);
+    return !projected.occluded && (p.x > -edge && p.y > -edge && p.x < edge && p.y < edge);
 }
 
 } // namespace
 
 bool CrossTileSymbolLayerIndex::addBucket(const OverscaledTileID& tileID,
-                                          const mat4& tileMatrix,
+                                          const TileProjector& projector,
                                           SymbolBucket& bucket,
                                           const SymbolElevationFn* getElevation) {
     auto& thisZoomIndexes = indexes[tileID.overscaledZ];
     auto previousIndex = thisZoomIndexes.find(tileID);
+    if (previousIndex == thisZoomIndexes.end()) {
+        // The globe moves a loaded tile to another wrap instead of loading it again: same bucket, same symbols.
+        const auto moved = std::ranges::find_if(thisZoomIndexes, [&](const auto& entry) {
+            return entry.second.bucketInstanceId == bucket.bucketInstanceId &&
+                   entry.first.canonical == tileID.canonical;
+        });
+        if (moved != thisZoomIndexes.end()) {
+            auto node = thisZoomIndexes.extract(moved);
+            node.key() = tileID;
+            node.mapped().coord = tileID;
+            previousIndex = thisZoomIndexes.insert(std::move(node)).position;
+        }
+    }
     if (previousIndex != thisZoomIndexes.end()) {
         if (previousIndex->second.bucketInstanceId == bucket.bucketInstanceId && !bucket.hasUninitializedSymbols) {
             return false;
@@ -150,7 +164,7 @@ bool CrossTileSymbolLayerIndex::addBucket(const OverscaledTileID& tileID,
         // so we filter out the off-screen symbols to improve the performance.
         for (auto& symbolInstance : bucket.symbolInstances) {
             if (symbolInstance.check(SYM_GUARD_LOC) &&
-                isInVewport(tileMatrix, symbolInstance.getAnchor().point, getElevation)) {
+                isInVewport(projector, symbolInstance.getAnchor().point, getElevation)) {
                 symbolInstance.setCrossTileID(0u);
             } else {
                 symbolInstance.setCrossTileID(SymbolInstance::invalidCrossTileID);
@@ -225,8 +239,10 @@ bool CrossTileSymbolLayerIndex::removeStaleBuckets(const std::unordered_set<uint
 
 CrossTileSymbolIndex::CrossTileSymbolIndex() = default;
 
-auto CrossTileSymbolIndex::addLayer(const RenderLayer& layer, float lng, const RenderTerrain* terrain)
-    -> AddLayerResult {
+auto CrossTileSymbolIndex::addLayer(const RenderLayer& layer,
+                                    float lng,
+                                    const TransformState& state,
+                                    const RenderTerrain* terrain) -> AddLayerResult {
     MLN_TRACE_FUNC();
     MLN_ZONE_STR(layer.getID());
 
@@ -253,7 +269,7 @@ auto CrossTileSymbolIndex::addLayer(const RenderLayer& layer, float lng, const R
         if (terrain && renderTile.getOverscaledTileID().overscaleFactor() > 1u) {
             elevation = terrain->elevationSampler(renderTile.id);
         }
-        auto pair = bucket.registerAtCrossTileIndex(layerIndex, renderTile, elevation ? &*elevation : nullptr);
+        auto pair = bucket.registerAtCrossTileIndex(layerIndex, renderTile, state, elevation ? &*elevation : nullptr);
         assert(pair.first != 0u);
         if (pair.second) result |= AddLayerResult::BucketsAdded;
         currentBucketIDs.insert(pair.first);

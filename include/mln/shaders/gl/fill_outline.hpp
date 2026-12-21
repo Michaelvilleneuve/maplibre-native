@@ -64,8 +64,7 @@ opacity = unpack_mix_vec2(a_opacity, u_opacity_t);
 lowp float opacity = u_opacity;
 #endif
 
-    gl_Position = u_matrix * vec4(a_pos, 0, 1);
-    gl_Position = apply_drape_transform(gl_Position, u_matrix, u_drape_tile);
+    gl_Position = apply_drape_transform(projectTile(a_pos, a_pos), u_matrix, u_drape_tile);
     v_pos = (gl_Position.xy / gl_Position.w + 1.0) / 2.0 * u_world_size;
 }
 )";

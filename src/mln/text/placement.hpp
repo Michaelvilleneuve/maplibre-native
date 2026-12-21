@@ -131,6 +131,8 @@ public:
                             const TransformState&,
                             bool updateOpacities,
                             const RenderTerrain* terrain = nullptr) const;
+    /// Lays out the positions of a layer drawn from buckets other layers place, after `updateLayerBuckets`.
+    void updateFollowerBuckets(const RenderLayer&, const TransformState&, const RenderTerrain* terrain = nullptr) const;
     virtual float symbolFadeChange(TimePoint now) const;
     virtual bool hasTransitions(TimePoint now) const;
     virtual bool transitionsEnabled() const;
@@ -178,11 +180,14 @@ protected:
         return true;
     }
 
-    // Returns `true` if bucket vertices were updated; returns `false` otherwise.
+    // Returns `true` if bucket vertices were updated; returns `false` otherwise. With a layer ID, updates that layer's
+    // own positions, which it needs only at another translation than the leader's. `terrain` (optional) lifts
+    // CPU-projected line labels onto draped 3D terrain.
     bool updateBucketDynamicAttributeData(SymbolBucket&,
                                           const TransformState&,
-                                          const RenderTile& tile,
-                                          const RenderTerrain* terrain = nullptr) const;
+                                          const BucketPlacementData&,
+                                          const RenderTerrain* terrain = nullptr,
+                                          const std::string* layerID = nullptr) const;
     void updateBucketOpacities(SymbolBucket&, const TransformState&, std::set<uint32_t>&) const;
     void markUsedJustification(SymbolBucket&,
                                style::TextVariableAnchorType,

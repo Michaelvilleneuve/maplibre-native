@@ -132,5 +132,6 @@
     "render-tests/color-relief/low-zoom": "graded against maplibre-gl-js, which native shades 1-2.5/255 differently (https://github.com/maplibre/maplibre-native/commit/9a646762b49e)",
     "render-tests/combinations/color-relief--hillshade--color-relief--hillshade": "graded against maplibre-gl-js, which native shades 1-2.5/255 differently (https://github.com/maplibre/maplibre-native/commit/9a646762b49e)",
     "render-tests/combinations/color-relief--hillshade--vector-fill--color-relief--hillshade": "graded against maplibre-gl-js, which native shades 1-2.5/255 differently (https://github.com/maplibre/maplibre-native/commit/9a646762b49e)",
-    "render-tests/combinations/color-relief-translucent--hillshade-translucent-low-zoom": "graded against maplibre-gl-js, which native shades 1-2.5/255 differently (https://github.com/maplibre/maplibre-native/commit/9a646762b49e)"
+    "render-tests/combinations/color-relief-translucent--hillshade-translucent-low-zoom": "graded against maplibre-gl-js, which native shades 1-2.5/255 differently (https://github.com/maplibre/maplibre-native/commit/9a646762b49e)",
+    "render-tests/projection/globe/antimeridian-overdraw/line-gradient-dasharray": "Main drops line-gradient when line-dasharray is set, in Mercator too; #4725 fixes that and this test passes with it. Remove when #4725 lands."
 }

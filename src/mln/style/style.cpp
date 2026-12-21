@@ -3,6 +3,7 @@
 #include <mln/style/layer.hpp>
 #include <mln/style/light.hpp>
 #include <mln/style/terrain.hpp>
+#include <mln/style/projection.hpp>
 #include <mln/style/source.hpp>
 #include <mln/style/style.hpp>
 #include <mln/style/style_impl.hpp>
@@ -105,6 +106,20 @@ Terrain* Style::getTerrain() {
 
 const Terrain* Style::getTerrain() const {
     return impl->getTerrain();
+}
+
+void Style::setProjection(std::unique_ptr<Projection> projection) {
+    impl->mutated = true;
+    impl->setProjection(std::move(projection));
+}
+
+Projection* Style::getProjection() {
+    impl->mutated = true;
+    return impl->getProjection();
+}
+
+const Projection* Style::getProjection() const {
+    return impl->getProjection();
 }
 
 std::optional<Image> Style::getImage(const std::string& name) const {

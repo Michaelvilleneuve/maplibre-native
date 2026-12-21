@@ -27,8 +27,7 @@ layout (std140) uniform BackgroundDrawableUBO {
 };
 
 void main() {
-    gl_Position = u_matrix * vec4(a_pos, 0, 1);
-    gl_Position = apply_drape_transform(gl_Position, u_matrix, u_drape_tile);
+    gl_Position = apply_drape_transform(projectTile(a_pos, a_pos), u_matrix, u_drape_tile);
 }
 )";
     static constexpr const char* fragment = R"(layout (std140) uniform BackgroundPropsUBO {

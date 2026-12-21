@@ -52,24 +52,16 @@ struct HeatmapDrawableUBO {
     // Interpolations
     float weight_t;
     float radius_t;
-    float depth_enabled;
-    // 3D terrain elevation
-    vec4 dem_coords;
-    vec4 dem_unpack;
-    float dem_dim;
-    float dem_exaggeration;
-    float dem_enabled;
-    float units_to_pixels_y;
+    float globe_extrude_scale;
 };
 
 layout(std140, set = LAYER_SET_INDEX, binding = idHeatmapDrawableUBO) readonly buffer HeatmapDrawableUBOVector {
     HeatmapDrawableUBO drawable_ubo[];
 } drawableVector;
 
-// The Vulkan drawable binds textures by their texture-id enum value, so the
-// bindings must equal idHeatmapDEMTexture (= 2) and idHeatmapDepthTexture (= 3)
-layout(set = DRAWABLE_IMAGE_SET_INDEX, binding = 2) uniform sampler2D dem_sampler;
-layout(set = DRAWABLE_IMAGE_SET_INDEX, binding = 3) uniform sampler2D depth_sampler;
+layout(std140, set = LAYER_SET_INDEX, binding = idProjectionUBO) readonly buffer ProjectionUBOVector {
+    ProjectionUBO projection_ubo[];
+} projectionVector;
 
 layout(set = LAYER_SET_INDEX, binding = idHeatmapEvaluatedPropsUBO) uniform HeatmapEvaluatedPropsUBO {
     float weight;
@@ -122,12 +114,14 @@ void main() {
 
     // multiply a_pos by 0.5, since we had it * 2 in order to sneak
     // in extrusion data
-    const vec2 center = floor(in_position * 0.5);
-
-    // With 3D terrain on, lift the kernel to the terrain height at its centre
-    const float ele = get_elevation(center, dem_sampler, drawable.dem_coords, drawable.dem_unpack, drawable.dem_dim, drawable.dem_exaggeration, drawable.dem_enabled);
-
-    gl_Position = drawable.matrix * vec4(center + scaled_extrude, ele, 1);
+#ifdef PROJECTION_GLOBE
+    const vec2 circle_center = floor(in_position * 0.5);
+    const vec3 center_vector = projectToSphere(circle_center, vec2(0.0, 0.0), projectionVector.projection_ubo[constant.ubo_index]);
+    const vec3 corner_vector = globeRotateVector(center_vector, extrude * radius * drawable.globe_extrude_scale);
+    gl_Position = interpolateProjection(circle_center + scaled_extrude, corner_vector, 0.0, projectionVector.projection_ubo[constant.ubo_index]);
+#else
+    gl_Position = drawable.matrix * vec4(floor(in_position * 0.5) + scaled_extrude, 0, 1);
+#endif
     gl_Position.y *= -1.0;
 
     // A kernel whose centre is behind terrain adds nothing to the density texture. The depth pass

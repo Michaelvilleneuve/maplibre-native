@@ -69,6 +69,7 @@ void FillExtrusionLayerTweaker::execute(LayerGroupBase& layerGroup, const PaintP
     int i = 0;
     std::vector<FillExtrusionDrawableUBO> drawableUBOVector(layerGroup.getDrawableCount());
     std::vector<FillExtrusionTilePropsUBO> tilePropsUBOVector(layerGroup.getDrawableCount());
+    std::vector<ProjectionUBO> projectionUBOVector(layerGroup.getDrawableCount());
 #endif
 
     visitLayerGroupDrawables(layerGroup, [&](gfx::Drawable& drawable) {
@@ -93,20 +94,29 @@ void FillExtrusionLayerTweaker::execute(LayerGroupBase& layerGroup, const PaintP
         const bool onTerrain = parameters.terrain != nullptr;
         const bool nearClipped = !onTerrain;
         // Fill extrusion is elevated, not draped
-        auto matrix = getTileMatrix(tileID,
-                                    parameters,
-                                    translation,
-                                    anchor,
-                                    nearClipped,
-                                    inViewportPixelUnits,
-                                    drawable,
-                                    /*aligned=*/false,
-                                    /*renderToTerrain=*/false);
+        auto projection = getProjectionData(tileID,
+                                            parameters,
+                                            translation,
+                                            anchor,
+                                            nearClipped,
+                                            inViewportPixelUnits,
+                                            drawable,
+                                            /*aligned=*/false,
+                                            /*renderToTerrain=*/false);
 #if !MLN_RENDER_BACKEND_OPENGL
         if (onTerrain) {
             // The mesh's clip z is remapped from [-1, 1] to [0, 1] on these backends; match it.
-            matrix::remapClipZToUnitRange(matrix);
+            // (No terrain on the globe: both matrices are the Mercator one here.)
+            matrix::remapClipZToUnitRange(projection.mainMatrix);
+            matrix::remapClipZToUnitRange(projection.fallbackMatrix);
         }
+#endif
+        const auto& matrix = projection.fallbackMatrix;
+#if MLN_UBO_CONSOLIDATION
+        projectionUBOVector[i] = toProjectionUBO(projection);
+#else
+        const auto projectionUBO = toProjectionUBO(projection);
+        drawable.mutableUniformBuffers().createOrUpdate(idProjectionUBO, &projectionUBO, context);
 #endif
 
         const auto tileRatio = 1 / tileID.pixelsToTileUnits(1, state.getIntegerZoom());
@@ -210,6 +220,7 @@ void FillExtrusionLayerTweaker::execute(LayerGroupBase& layerGroup, const PaintP
 
     layerUniforms.set(idFillExtrusionDrawableUBO, drawableUniformBuffer);
     layerUniforms.set(idFillExtrusionTilePropsUBO, tilePropsUniformBuffer);
+    uploadProjectionUBOs(layerUniforms, projectionUBOVector, context);
 #endif
 }
 

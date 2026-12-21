@@ -16,6 +16,7 @@
 #include <array>
 #include <map>
 #include <optional>
+#include <unordered_map>
 
 namespace mln {
 
@@ -30,6 +31,7 @@ class RenderTerrain;
 
 namespace gfx {
 class Context;
+class Drawable;
 class RendererBackend;
 class CommandEncoder;
 class RenderPass;
@@ -133,6 +135,7 @@ public:
     gfx::ColorMode colorModeForRenderPass() const;
 
     mat4 matrixForTile(const UnwrappedTileID&, bool aligned = false) const;
+    ProjectionData projectionDataForTile(const UnwrappedTileID&, bool aligned = false) const;
 
     /// The matrix that places a tile's clipping-mask quad where that tile's geometry
     /// actually lands. Outside a drape pass this is `matrixForTile`. Inside one, draped
@@ -181,6 +184,13 @@ public:
     ///          cannot be used until `renderTileClippingMasks` is called again.
     /// @return The stencil mode, each value is unique.
     gfx::StencilMode stencilModeFor3D();
+
+    /// @brief Give each drawable a 3D stencil mode of its own, clearing the stencil buffer first if they would not all
+    ///        fit, so no value handed out before the clear is drawn after it.
+    /// @return false, handing out none, when there are more drawables than the buffer holds values: the caller then
+    /// takes
+    ///         each one's value with `stencilModeFor3D` as it draws it, so a clear falls between two draws.
+    bool stencilModesFor3D(std::unordered_map<const gfx::Drawable*, gfx::StencilMode>& modes);
 
 private:
     template <typename TIter>

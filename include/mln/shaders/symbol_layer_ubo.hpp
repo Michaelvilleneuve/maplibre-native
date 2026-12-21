@@ -45,9 +45,18 @@ struct alignas(16) SymbolDrawableUBO {
     // A distant label whose tile is outside the terrain cover must still hide
     // behind mountains, as in maplibre-gl-js.
     /* 316 */ float depth_enabled;
-    /* 320 */
+
+    // The globe
+    /* 320 */ /*bool*/ int is_along_line;
+    /* 324 */ /*bool*/ int is_variable_anchor;
+    /* 328 */ float pitched_scale;
+    /* 332 */ float pad0;
+    /* 336 */ std::array<float, 2> translation;
+    /* 344 */ float pad1;
+    /* 348 */ float pad2;
+    /* 352 */
 };
-static_assert(sizeof(SymbolDrawableUBO) == 20 * 16);
+static_assert(sizeof(SymbolDrawableUBO) == 22 * 16);
 
 struct alignas(16) SymbolTilePropsUBO {
     /*  0 */ /*bool*/ int is_text;

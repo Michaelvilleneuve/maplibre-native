@@ -1,6 +1,7 @@
 #pragma once
 
 #include <mln/map/mode.hpp>
+#include <mln/util/subdivision_granularity.hpp>
 #include <mln/map/transform_state.hpp>
 #include <mln/style/light.hpp>
 #include <mln/style/terrain.hpp>
@@ -78,6 +79,8 @@ public:
     // The center a running camera animation is headed for (Transform::getTransitionTargetCenter):
     // the renderer reports the ground there so the map can ease the center's height to it.
     std::optional<LatLng> transitionTargetCenter;
+
+    SubdivisionGranularitySetting subdivisionGranularity = SubdivisionGranularitySetting::none();
 };
 
 } // namespace mln

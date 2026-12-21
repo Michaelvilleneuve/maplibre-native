@@ -69,6 +69,7 @@ public:
     // `getElevation` (null off terrain) lifts symbols onto the terrain for the index's viewport test.
     virtual std::pair<uint32_t, bool> registerAtCrossTileIndex(CrossTileSymbolLayerIndex&,
                                                                const RenderTile&,
+                                                               const TransformState&,
                                                                const SymbolElevationFn* /*getElevation*/) {
         return std::make_pair(0u, false);
     }
@@ -77,7 +78,7 @@ public:
     virtual void updateVertices(const Placement&,
                                 bool /*updateOpacities*/,
                                 const TransformState&,
-                                const RenderTile&,
+                                const BucketPlacementData&,
                                 std::set<uint32_t>&,
                                 const RenderTerrain* /*terrain*/ = nullptr) {}
 

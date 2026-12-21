@@ -4,7 +4,9 @@
 #include <mln/renderer/terrain_elevation_index.hpp>
 #include <mln/renderer/update_parameters.hpp>
 #include <mln/storage/file_source.hpp>
+#include <mln/style/projection_impl.hpp>
 #include <mln/style/style_impl.hpp>
+#include <mln/util/constants.hpp>
 #include <mln/util/exception.hpp>
 #include <mln/util/logging.hpp>
 #include <mln/util/projection.hpp>
@@ -65,6 +67,7 @@ Map::Impl::Impl(RendererFrontend& frontend_,
       style(std::make_unique<style::Style>(fileSource, pixelRatio, frontend_.getThreadPool())),
       annotationManager(*style) {
     transform.setNorthOrientation(mapOptions.northOrientation());
+    transform.setProjectionForZoom([this](double zoom) { return projectionAt(zoom); });
     style->impl->setObserver(this);
     rendererFrontend.setObserver(*this);
     transform.resize(mapOptions.size());
@@ -160,6 +163,8 @@ void Map::Impl::onUpdate() {
         }
     }
 
+    transform.setProjectionDefinition(projectionAt(transform.getZoom()));
+
     std::optional<Immutable<style::Terrain::Impl>> terrainImpl;
     if (auto* terrain = style->impl->getTerrain()) {
         terrainImpl = terrain->impl;
@@ -200,7 +205,11 @@ void Map::Impl::onUpdate() {
                                .debugAboveGroundLog = debugAboveGroundLog,
                                .transitionTargetCenter = centerClampedToGround && !transitionIsFling
                                                              ? transform.getTransitionTargetCenter()
-                                                             : std::nullopt};
+                                                             : std::nullopt,
+                               .subdivisionGranularity =
+                                   mode == MapMode::Tile || !util::GLOBE_ENABLED
+                                       ? SubdivisionGranularitySetting::none()
+                                       : style->impl->getProjection()->impl->getSubdivisionGranularity()};
 
     rendererFrontend.update(std::make_shared<UpdateParameters>(std::move(params)));
 }
@@ -691,8 +700,17 @@ void Map::Impl::jumpTo(const CameraOptions& camera) {
     forgetEyeElevation();
     noteCameraSet();
     settleCenterAwaitingSeaLevel();
+    // The style's projection decides how the camera is constrained, so it has to be in place first.
+    transform.setProjectionDefinition(projectionAt(camera.zoom.value_or(transform.getZoom())));
     transform.jumpTo(camera);
     onUpdate();
+}
+
+ProjectionDefinition Map::Impl::projectionAt(double zoom) const {
+    if (mode == MapMode::Tile || !util::GLOBE_ENABLED) {
+        return ProjectionDefinition(ProjectionType::Mercator);
+    }
+    return style->impl->getProjection()->impl->evaluate(static_cast<float>(zoom));
 }
 
 bool Map::Impl::isRenderingStatsViewEnabled() const {

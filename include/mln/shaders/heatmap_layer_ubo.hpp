@@ -21,9 +21,13 @@ struct alignas(16) HeatmapDrawableUBO {
     /* 116 */ float dem_exaggeration;
     /* 120 */ float dem_enabled;
     /* 124 */ float units_to_pixels_y; // GlobalPaintParamsUBO.units_to_pixels.y, scales the depth ramp
-    /* 128 */
+    /* 128 */ float globe_extrude_scale;
+    /* 132 */ float pad1;
+    /* 136 */ float pad2;
+    /* 140 */ float pad3;
+    /* 144 */
 };
-static_assert(sizeof(HeatmapDrawableUBO) == 8 * 16);
+static_assert(sizeof(HeatmapDrawableUBO) == 9 * 16);
 
 /// Evaluated properties that do not depend on the tile
 struct alignas(16) HeatmapEvaluatedPropsUBO {

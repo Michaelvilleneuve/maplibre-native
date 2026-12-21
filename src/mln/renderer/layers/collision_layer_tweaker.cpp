@@ -49,15 +49,17 @@ void CollisionLayerTweaker::execute(LayerGroupBase& layerGroup, const PaintParam
         constexpr bool nearClipped = false;
         constexpr bool inViewportPixelUnits = false;
         // Collision debug boxes are never draped
-        const auto matrix = getTileMatrix(tileID,
-                                          parameters,
-                                          translate,
-                                          anchor,
-                                          nearClipped,
-                                          inViewportPixelUnits,
-                                          drawable,
-                                          /*aligned=*/false,
-                                          /*renderToTerrain=*/false);
+        const auto projection = getProjectionData(tileID,
+                                                  parameters,
+                                                  translate,
+                                                  anchor,
+                                                  nearClipped,
+                                                  inViewportPixelUnits,
+                                                  drawable,
+                                                  /*aligned=*/false,
+                                                  /*renderToTerrain=*/false);
+        const auto& matrix = projection.fallbackMatrix;
+        const auto projectionUBO = toProjectionUBO(projection);
 
         // extrude scale
         const auto pixelRatio = tileID.pixelsToTileUnits(1.0f, static_cast<float>(parameters.state.getZoom()));
@@ -76,6 +78,7 @@ void CollisionLayerTweaker::execute(LayerGroupBase& layerGroup, const PaintParam
         auto& drawableUniforms = drawable.mutableUniformBuffers();
         drawableUniforms.createOrUpdate(idCollisionDrawableUBO, &drawableUBO, context);
         drawableUniforms.createOrUpdate(idCollisionTilePropsUBO, &tilePropsUBO, context);
+        drawableUniforms.createOrUpdate(idCollisionProjectionUBO, &projectionUBO, context);
     });
 }
 

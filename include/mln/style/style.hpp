@@ -20,6 +20,7 @@ namespace style {
 
 class Light;
 class Terrain;
+class Projection;
 class Source;
 class Layer;
 
@@ -56,6 +57,12 @@ public:
     const Terrain* getTerrain() const;
 
     void setTerrain(std::unique_ptr<Terrain>);
+    // Projection
+    Projection* getProjection();
+    const Projection* getProjection() const;
+
+    void setProjection(std::unique_ptr<Projection>);
+
     // Global state, used by the "global-state" expression.
     // Setting a null value resets the property to the default defined in the
     // style's root "state" property (or null if there is none).

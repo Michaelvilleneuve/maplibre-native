@@ -1,3 +1,5 @@
+#include <cmath>
+#include <mln/util/constants.hpp>
 #include <mln/renderer/layers/heatmap_layer_tweaker.hpp>
 
 #include <mln/gfx/context.hpp>
@@ -49,8 +51,10 @@ void HeatmapLayerTweaker::execute(LayerGroupBase& layerGroup, const PaintParamet
 #if MLN_UBO_CONSOLIDATION
     int i = 0;
     std::vector<HeatmapDrawableUBO> drawableUBOVector(layerGroup.getDrawableCount());
+    std::vector<ProjectionUBO> projectionUBOVector(layerGroup.getDrawableCount());
 #endif
 
+    const double latitudeScale = parameters.state.getProjection().circleRadiusCorrection(parameters.state);
     visitLayerGroupDrawables(layerGroup, [&](gfx::Drawable& drawable) {
         if (!drawable.getTileID() || !checkTweakDrawable(drawable)) {
             return;
@@ -69,15 +73,22 @@ void HeatmapLayerTweaker::execute(LayerGroupBase& layerGroup, const PaintParamet
         constexpr bool inViewportPixelUnits = false;
         // Heatmap tile drawables render into the heatmap layer's own render
         // target, never into the terrain drape targets (gl-js does not drape it)
-        const auto matrix = getTileMatrix(tileID,
-                                          parameters,
-                                          {0.f, 0.f},
-                                          TranslateAnchorType::Viewport,
-                                          nearClipped,
-                                          inViewportPixelUnits,
-                                          drawable,
-                                          /*aligned=*/false,
-                                          /*renderToTerrain=*/false);
+        const auto projection = getProjectionData(tileID,
+                                                  parameters,
+                                                  {0.f, 0.f},
+                                                  TranslateAnchorType::Viewport,
+                                                  nearClipped,
+                                                  inViewportPixelUnits,
+                                                  drawable,
+                                                  /*aligned=*/false,
+                                                  /*renderToTerrain=*/false);
+        const auto& matrix = projection.fallbackMatrix;
+#if MLN_UBO_CONSOLIDATION
+        projectionUBOVector[i] = toProjectionUBO(projection);
+#else
+        const auto projectionUBO = toProjectionUBO(projection);
+        drawable.mutableUniformBuffers().createOrUpdate(idProjectionUBO, &projectionUBO, context);
+#endif
 
         // When terrain is enabled, bind the covering DEM tile so the vertex
         // shader can lift each kernel to the terrain height at its centre
@@ -118,7 +129,11 @@ void HeatmapLayerTweaker::execute(LayerGroupBase& layerGroup, const PaintParamet
             .dem_dim = terrainData ? terrainData->demDim : 0.0f,
             .dem_exaggeration = terrainEnabled ? parameters.terrain->getExaggeration() : 0.0f,
             .dem_enabled = terrainData ? 1.0f : 0.0f,
-            .units_to_pixels_y = parameters.pixelsToGLUnits[1] != 0.0f ? 1.0f / parameters.pixelsToGLUnits[1] : 0.0f
+            .units_to_pixels_y = parameters.pixelsToGLUnits[1] != 0.0f ? 1.0f / parameters.pixelsToGLUnits[1] : 0.0f,
+            .globe_extrude_scale = globeExtrudeScale(tileID, zoom, latitudeScale),
+            .pad1 = 0,
+            .pad2 = 0,
+            .pad3 = 0
         };
 #if MLN_UBO_CONSOLIDATION
         drawable.setUBOIndex(i++);
@@ -138,6 +153,7 @@ void HeatmapLayerTweaker::execute(LayerGroupBase& layerGroup, const PaintParamet
     }
 
     layerUniforms.set(idHeatmapDrawableUBO, drawableUniformBuffer);
+    uploadProjectionUBOs(layerUniforms, projectionUBOVector, context);
 #endif
 }
 

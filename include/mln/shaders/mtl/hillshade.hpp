@@ -80,12 +80,12 @@ struct FragmentStage {
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
                                 device const uint32_t& uboIndex [[buffer(idGlobalUBOIndex)]],
                                 device const GlobalPaintParamsUBO& paintParams [[buffer(idGlobalPaintParamsUBO)]],
-                                device const HillshadeDrawableUBO* drawableVector [[buffer(idHillshadeDrawableUBO)]]) {
+                                device const HillshadeDrawableUBO* drawableVector [[buffer(idHillshadeDrawableUBO)]],
+                                device const ProjectionUBO* projectionVector [[buffer(idProjectionUBO)]]) {
 
     device const HillshadeDrawableUBO& drawable = drawableVector[uboIndex];
 
-    float4 rawPosition = drawable.matrix * float4(float2(vertx.pos), 0, 1);
-    const float4 position = apply_drape_transform(rawPosition, drawable.matrix, paintParams.drape_tile);
+    const float4 position = apply_drape_transform(projectTile(float2(vertx.pos), float2(vertx.pos), projectionVector[uboIndex]), drawable.matrix, paintParams.drape_tile);
     float2 pos = float2(vertx.texture_pos) / 8192.0;
     // Metal's texture coordinate origin differs from some renderers;
     // restore Y-flip to match prepare pass and historical behavior.
