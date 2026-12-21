@@ -334,13 +334,12 @@ private:
 
     mat4 coordinatePointMatrix(const mat4& projMatrix) const;
     mat4 getPixelMatrix() const;
-    TileCoordinate mercatorScreenCoordinateToTileCoordinate(const ScreenCoordinate&, uint8_t atZoom) const;
-
     void setScalePoint(double scale, const ScreenCoordinate& point);
 
     TileCoordinate mercatorScreenCoordinateToTileCoordinate(const ScreenCoordinate&,
                                                             uint8_t atZoom,
                                                             double targetZ = 0.0) const;
+    void updateMatricesIfNeeded() const;
     bool needsMatricesUpdate() const { return requestMatricesUpdate; }
 
     bool setCameraPosition(const vec3& position);

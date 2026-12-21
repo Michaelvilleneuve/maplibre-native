@@ -157,7 +157,7 @@ void TileLayerGroup::render(RenderOrchestrator&, PaintParameters& parameters) {
                     }
                 }
                 stencilMode3d = own->second;
-                encoder->setStencilReferenceValue(stencilMode3d.ref);
+                renderPass.setStencilReference(stencilMode3d.ref);
             }
             const auto& state = getDepthStencilState(drawable.getEnableDepth(), drawable.getEnableStencil());
             renderPass.setDepthStencilState(state);
