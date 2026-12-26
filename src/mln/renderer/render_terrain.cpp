@@ -947,6 +947,29 @@ void RenderTerrain::update(RenderOrchestrator& orchestrator,
             demArrayUsed.insert(used->second);
         }
     }
+    // A tile bound while the array was full (the mesh changing zoom level as a tilted camera moves
+    // away: up to a whole cover of new tiles over the previous frame's) got no layer, and its drawable
+    // kept as it is from then on never asked again: a hole in the depth pass for good. Every layer in
+    // use is known here, so the previous frame's can go, and those tiles ask again each frame.
+    demArrayUsedBefore.clear();
+    for (const auto& unwrapped : meshTiles) {
+        const OverscaledTileID tileID(unwrapped.canonical.z, unwrapped.wrap, unwrapped.canonical);
+        const auto used = drawableDemTile.find(tileID);
+        if (used == drawableDemTile.end()) {
+            continue;
+        }
+        if (!demArrayLayer.contains(used->second)) {
+            if (const auto data = frameDEMData.find(used->second); data != frameDEMData.end()) {
+                packDEMArrayLayer(context, used->second, *data->second);
+            } else if (const auto entry = demTextures.find(used->second);
+                       entry != demTextures.end() && entry->second.image) {
+                packDEMArrayLayer(context, used->second, *entry->second.image);
+            }
+        }
+        // (its layer may also have been given to another tile since the drawable was made)
+        const auto la = demArrayLayer.find(used->second);
+        drawableDemLayer[tileID] = la != demArrayLayer.end() ? static_cast<float>(la->second) : -1.0f;
+    }
     {
         std::vector<DepthInstance> instances;
         instances.reserve(meshTiles.size());
@@ -1612,7 +1635,7 @@ std::unique_ptr<gfx::Drawable> RenderTerrain::createDrawableForTile(gfx::Context
     }
 
     // Get terrain shader
-    auto terrainShader = context.getGenericShader(shaders, depthPass ? "TerrainDepthShader" : "TerrainShader");
+    auto terrainShader = context.getGenericShader(shaders, depthPass ? "TerrainDepthShader" : "TerrainShader", gfx::ProjectionVariant::Mercator);
     if (!terrainShader) {
         // The depth shader is registered on Metal, Vulkan and WebGPU, and the group size check in
         // update() relies on that: a tile without its depth drawable would make the check start both
@@ -1860,7 +1883,7 @@ void RenderTerrain::rebuildInstancedDepthDrawable(gfx::Context& context, gfx::Sh
     if (depthMeshRef.vertices.empty() || depthMeshRef.indices.empty()) {
         return;
     }
-    auto shader = context.getGenericShader(shaders, "TerrainDepthShader");
+    auto shader = context.getGenericShader(shaders, "TerrainDepthShader", gfx::ProjectionVariant::Mercator);
     if (!shader) {
         return;
     }
