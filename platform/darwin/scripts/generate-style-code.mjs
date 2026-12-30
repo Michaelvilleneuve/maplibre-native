@@ -891,7 +891,7 @@ const lightType = 'light';
 
 // Bazel supplies templates in the target output tree; the tool itself runs from host runfiles.
 const root = process.env.MLN_CODEGEN_ROOT ? path.resolve(process.env.MLN_CODEGEN_ROOT) : path.dirname(path.dirname(path.dirname(import.meta.dirname)));
-const outLocation = args.out ? args.out : root;
+const outLocation = args.values.out ? args.values.out : root;
 
 const layerH = readAndCompile('platform/darwin/src/MLNStyleLayer.h.ejs', root);
 const layerPrivateH = readAndCompile('platform/darwin/src/MLNStyleLayer_Private.h.ejs', root);

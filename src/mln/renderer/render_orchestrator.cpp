@@ -376,11 +376,16 @@ std::unique_ptr<RenderTree> RenderOrchestrator::createRenderTree(
 
     // Only trigger tile reparse for changed images. Changed images only need a
     // relayout when they have a different size.
-    bool hasImageDiff = !imageDiff.removed.empty();
+    bool hasImageDiff = false;
 
     // Remove removed images from sprite atlas.
     for (const auto& entry : imageDiff.removed) {
-        imageManager->removeImage(entry.first);
+        // An on-demand image dropped for being unused (ImageManager::reduceMemoryUse) is in no tile: laying
+        // every tile out again for it asked for the images anew, dropped them again once the map had settled,
+        // and so on - a still map redrawn without end as soon as the images outgrew their cache.
+        if (imageManager->removeImage(entry.first)) {
+            hasImageDiff = true;
+        }
         patternAtlas->removePattern(entry.first);
     }
 

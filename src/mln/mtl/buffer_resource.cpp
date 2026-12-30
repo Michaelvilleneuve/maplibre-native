@@ -7,6 +7,7 @@
 #include <Metal/MTLRenderCommandEncoder.hpp>
 
 #include <algorithm>
+#include <cstring>
 
 namespace mln {
 namespace mtl {
@@ -107,50 +108,31 @@ void BufferResource::update(const void* newData, std::size_t updateSize, std::si
         // Until we can be sure that the buffer is not still in use to render the
         // previous frame, replace it with a new buffer instead of updating it.
 
-        const uint8_t* newBufferSource = nullptr;
-        std::unique_ptr<uint8_t[]> tempBuffer;
         const bool updateIsEntireBuffer = (offset == 0 && updateSize == size);
 
         // If the entire buffer is being updated, make sure it's changed
-        if (updateIsEntireBuffer) {
-            if (memcmp(buffer->contents(), newData, updateSize) == 0) {
-                return;
-            }
+        if (updateIsEntireBuffer && memcmp(buffer->contents(), newData, updateSize) == 0) {
+            return;
         }
 
-        auto& device = context.getBackend().getDevice();
-        // `[MTLBuffer contents]` may involve memory mapping and/or synchronization.  If the entire
-        // buffer is being replaced, avoid accessing the old one by creating the new buffer directly
-        // from the given data. If it's just being updated, apply the update to a local buffer to
-        // avoid needing to access the new buffer.
-        if (updateIsEntireBuffer) {
-            newBufferSource = static_cast<const uint8_t*>(newData);
-        } else {
-            if (auto* const oldContent = static_cast<uint8_t*>(buffer->contents())) {
-                tempBuffer.reset(new (std::nothrow) uint8_t[size]);
-                assert(tempBuffer);
-                if (tempBuffer) {
-                    memcpy(tempBuffer.get(), oldContent, size);
-                    memcpy(tempBuffer.get() + offset, newData, updateSize);
-                    newBufferSource = tempBuffer.get();
-                }
-            }
+        auto newBuffer = context.takeBuffer(size, usage);
+        if (!newBuffer) {
+            throw std::bad_alloc();
         }
+        auto* const newContent = static_cast<uint8_t*>(newBuffer->contents());
+        if (!updateIsEntireBuffer) {
+            // the part before the update, and the part after it
+            const auto* const oldContent = static_cast<const uint8_t*>(buffer->contents());
+            std::memcpy(newContent, oldContent, offset);
+            std::memcpy(newContent + offset + updateSize, oldContent + offset + updateSize, size - offset - updateSize);
+        }
+        std::memcpy(newContent + offset, newData, updateSize);
 
-        if (newBufferSource) {
-            auto newBuffer = NS::TransferPtr(device->newBuffer(newBufferSource, size, usage));
-            if (!newBuffer) {
-                throw std::bad_alloc();
-            }
-            assert(newBuffer);
-            if (newBuffer) {
-                buffer = std::move(newBuffer);
-                stats.totalBuffers++;
-                stats.totalBufferObjs++;
-                stats.bufferObjUpdates++;
-                stats.bufferUpdateBytes += updateSize;
-            }
-        }
+        context.retireBuffer(std::move(buffer), usage);
+        buffer = std::move(newBuffer);
+        stats.totalBuffers++;
+        stats.bufferObjUpdates++;
+        stats.bufferUpdateBytes += updateSize;
     } else if (raw.size() > 0) {
         std::memcpy(raw.data() + offset, newData, updateSize);
         stats.bufferUpdateBytes += updateSize;

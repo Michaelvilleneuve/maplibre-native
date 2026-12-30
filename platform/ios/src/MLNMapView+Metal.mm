@@ -171,6 +171,13 @@ void MLNMapViewMetalImpl::createView() {
   resource.mtlView.contentMode = UIViewContentModeCenter;
   resource.mtlView.colorPixelFormat = MTLPixelFormatBGRA8Unorm;
   resource.mtlView.depthStencilPixelFormat = MTLPixelFormatDepth32Float_Stencil8;
+  // The depth and stencil are cleared as the frame's one pass on the view begins and dropped as it
+  // ends: on a tile-based GPU they need no memory (~25 MB on a phone's screen).
+  if (@available(iOS 16.0, *)) {
+    if (isMemorylessTextureSupported()) {
+      resource.mtlView.depthStencilStorageMode = MTLStorageModeMemoryless;
+    }
+  }
   resource.mtlView.opaque = mapView.opaque;
   resource.mtlView.layer.opaque = mapView.opaque;
   resource.mtlView.enableSetNeedsDisplay = YES;

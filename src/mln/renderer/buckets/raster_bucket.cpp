@@ -102,7 +102,7 @@ void RasterBucket::setMask(TileMask&& mask_) {
 }
 
 bool RasterBucket::hasData() const {
-    return !!image;
+    return image || texture2d;
 }
 
 } // namespace mln

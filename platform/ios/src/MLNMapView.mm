@@ -1,6 +1,8 @@
 #import "MLNMapView+Impl.h"
 #import "MLNMapView_Private.h"
 
+#import <UIKit/UIGestureRecognizerSubclass.h>
+
 #include <mln/annotation/annotation.hpp>
 #include <mln/layermanager/layer_manager.hpp>
 #include <mln/map/camera.hpp>
@@ -326,6 +328,9 @@ enum { MLNAnnotationTagNotFound = UINT32_MAX };
 /// The threshold used to consider when a tilt gesture should start.
 const CLLocationDegrees MLNHorizontalTiltToleranceDegrees = 45.0;
 
+/// Points of a two-finger drag for a degree of tilt
+const CGFloat MLNTiltDragPointsPerDegree = 2.5;
+
 /// Mapping from an annotation tag to metadata about that annotation, including
 /// the annotation itself.
 typedef std::unordered_map<MLNAnnotationTag, MLNAnnotationContext> MLNAnnotationTagContextMap;
@@ -355,6 +360,57 @@ public:
 };
 
 // MARK: - Private -
+
+/// The two-finger drag that tilts the map. A plain pan begins as soon as the point between the fingers has
+/// moved, whatever they do: a pinch or a turn whose fingers drift tilted the map. This one waits until both
+/// fingers have gone the same way, up or down, together; further over a flat map (where the tilt changes
+/// the view the most) than over one already tilted. Until then a pinch or a rotation can still begin.
+@interface MLNTiltGestureRecognizer : UIPanGestureRecognizer
+@property (nonatomic, copy) BOOL (^isTilted)(void);
+@end
+
+@implementation MLNTiltGestureRecognizer {
+  NSMapTable<UITouch *, NSValue *> *_starts;
+  BOOL _meant;
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+  [super touchesBegan:touches withEvent:event];
+  _starts = [NSMapTable weakToStrongObjectsMapTable];
+  for (UITouch *touch in [event touchesForGestureRecognizer:self]) {
+    [_starts setObject:[NSValue valueWithCGPoint:[touch locationInView:self.view]] forKey:touch];
+  }
+}
+
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+  if (!_meant && self.state == UIGestureRecognizerStatePossible) {
+    _meant = [self tiltIsMeantByTouches:[event touchesForGestureRecognizer:self].allObjects];
+    if (!_meant) return;
+  }
+  [super touchesMoved:touches withEvent:event];
+}
+
+- (BOOL)tiltIsMeantByTouches:(NSArray<UITouch *> *)touches {
+  if (touches.count != 2) return NO;
+  NSValue *startA = [_starts objectForKey:touches[0]], *startB = [_starts objectForKey:touches[1]];
+  if (!startA || !startB) return NO;
+  const CGPoint a0 = startA.CGPointValue, b0 = startB.CGPointValue;
+  const CGPoint a = [touches[0] locationInView:self.view], b = [touches[1] locationInView:self.view];
+  const CGFloat ay = a.y - a0.y, by = b.y - b0.y;
+  const CGFloat along = (ay + by) / 2, across = (a.x - a0.x + b.x - b0.x) / 2;
+  const CGFloat spread = hypot(a.x - b.x, a.y - b.y) - hypot(a0.x - b0.x, a0.y - b0.y);
+  const CGFloat needed = self.isTilted && self.isTilted() ? 10 : 20;
+  return fabs(along) >= needed && ay * by > 0 && MIN(fabs(ay), fabs(by)) >= fabs(along) / 2 &&
+         fabs(across) <= fabs(along) * 0.6 && fabs(spread) <= fabs(along) * 0.6;
+}
+
+- (void)reset {
+  [super reset];
+  _starts = nil;
+  _meant = NO;
+}
+
+@end
 
 @interface MLNMapView () <UIGestureRecognizerDelegate,
                           MLNLocationManagerDelegate,
@@ -449,6 +505,9 @@ public:
 @property (nonatomic, weak) UIScreen *displayLinkScreen;
 @property (nonatomic) CADisplayLink *displayLink;
 @property (nonatomic, assign) BOOL needsDisplayRefresh;
+/// The display link is paused for want of anything to draw (and of nothing else): setNeedsRerender
+/// and scheduleTransitionCompletion: start it again.
+@property (nonatomic, assign) BOOL displayLinkIdle;
 
 // Plugin Layers
 @property NSMutableArray *pluginLayers;
@@ -516,6 +575,8 @@ public:
   /// Experimental rendering performance measurement.
   CFTimeInterval _frameCounterStartTime;
   NSInteger _frameCount;
+  // vsyncs in a row with nothing to draw (updateFromDisplayLink:)
+  NSUInteger _idleFrameCount;
   CFTimeInterval _frameDurations;
 
   MLNRenderingStats *_renderingStats;
@@ -931,8 +992,13 @@ public:
   [self addGestureRecognizer:_doubleTap];
 
   _twoFingerDrag =
-      [[UIPanGestureRecognizer alloc] initWithTarget:self
-                                              action:@selector(handleTwoFingerDragGesture:)];
+      [[MLNTiltGestureRecognizer alloc] initWithTarget:self
+                                                action:@selector(handleTwoFingerDragGesture:)];
+  __weak MLNMapView *weakSelf = self;
+  ((MLNTiltGestureRecognizer *)_twoFingerDrag).isTilted = ^BOOL {
+    MLNMapView *mapView = weakSelf;
+    return mapView && mapView->_mbglMap && *mapView.mbglMap.getCameraOptions().pitch > 0;
+  };
   _twoFingerDrag.minimumNumberOfTouches = 2;
   _twoFingerDrag.maximumNumberOfTouches = 2;
   _twoFingerDrag.delegate = self;
@@ -1557,6 +1623,7 @@ public:
     [self willChangeValueForKey:@"pendingCompletionBlocks"];
     [self.pendingCompletionBlocks addObject:block];
     [self didChangeValueForKey:@"pendingCompletionBlocks"];
+    [self wakeDisplayLink];
     return YES;
   }
 
@@ -1620,7 +1687,13 @@ public:
     // UIView update logic has moved into `renderSync` above, which now gets
     // triggered by a call to setNeedsDisplay.
     // See MLNMapViewOpenGLImpl::display() for more details
+    _idleFrameCount = 0;
     _mbglView->display();
+  } else if (displayLink && ++_idleFrameCount >= MLNDisplayLinkIdleFrames &&
+             !self.experimental_enableFrameRateMeasurement) {
+    // Nothing to draw: no wake-up of the CPU at each vsync, and the display free to slow down
+    _displayLinkIdle = YES;
+    _displayLink.paused = YES;
   }
 
   // TODO: Fix
@@ -1649,6 +1722,7 @@ public:
   MLNAssertIsMainThread();
 
   self.needsDisplayRefresh = YES;
+  [self wakeDisplayLink];
 }
 
 - (void)willTerminate {
@@ -1712,6 +1786,7 @@ public:
   } else if (!isVisible && _displayLink) {
     [_displayLink invalidate];
     _displayLink = nil;
+    _displayLinkIdle = NO;
     [self processPendingBlocks];
   }
 }
@@ -1732,7 +1807,24 @@ public:
     newFrameRate = _preferredFramesPerSecond;
   }
 
-  _displayLink.preferredFramesPerSecond = newFrameRate;
+  // A maximum above 60 needs a frame rate range: preferredFramesPerSecond alone leaves the system
+  // free to pace a ProMotion display at 60, and its frames unevenly.
+  const NSInteger screenRate = ([self windowScreen] ?: [UIScreen mainScreen]).maximumFramesPerSecond;
+  const float rate = newFrameRate > 0 ? MIN(newFrameRate, screenRate) : screenRate;
+  const float minimum = rate > 60 ? 80 : rate;
+  _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(minimum, rate, rate);
+}
+
+// Vsyncs with nothing to draw before the display link rests. A few, not the first one: between two
+// gesture events or two animation steps the link would stop and start again, its first frame late.
+static const NSUInteger MLNDisplayLinkIdleFrames = 12;
+
+- (void)wakeDisplayLink {
+  _idleFrameCount = 0;
+  if (_displayLinkIdle) {
+    _displayLinkIdle = NO;
+    _displayLink.paused = NO;
+  }
 }
 
 - (void)setPreferredFramesPerSecond:(MLNMapViewPreferredFramesPerSecond)preferredFramesPerSecond {
@@ -1915,6 +2007,7 @@ public:
 
 - (void)stopDisplayLink {
   MLNLogDebug(@"[%p]", self);
+  self.displayLinkIdle = NO;
   self.displayLink.paused = YES;
   self.needsDisplayRefresh = NO;
   [self processPendingBlocks];
@@ -1945,6 +2038,7 @@ public:
 
 - (void)destroyDisplayLink {
   MLNLogDebug(@"[%p]", self);
+  self.displayLinkIdle = NO;
   [self.displayLink invalidate];
   self.displayLink = nil;
   self.displayLinkScreen = nil;
@@ -1957,6 +2051,7 @@ public:
   MLNAssert(self.displayLink, @"");
   MLNAssert([self isVisible], @"Display link should only be started when allowed");
 
+  self.displayLinkIdle = NO;
   self.displayLink.paused = NO;
   [self setNeedsRerender];
   [self updateFromDisplayLink:self.displayLink];
@@ -2105,7 +2200,7 @@ public:
       [UIApplication sharedApplication].applicationState == UIApplicationStateInactive) {
     BOOL mapViewVisible = self.isVisible;
     if (self.displayLink) {
-      if (mapViewVisible && self.displayLink.isPaused) {
+      if (mapViewVisible && self.displayLink.isPaused && !self.displayLinkIdle) {
         [self startDisplayLink];
       } else if (!mapViewVisible && !self.displayLink.isPaused) {
         // Unlikely scenario
@@ -2117,11 +2212,13 @@ public:
 
 - (BOOL)isDisplayLinkActive {
   MLNLogDebug(@"[%p]", self);
-  return (self.displayLink && !self.displayLink.isPaused);
+  return (self.displayLink && (!self.displayLink.isPaused || self.displayLinkIdle));
 }
 
 - (void)setHidden:(BOOL)hidden {
   super.hidden = hidden;
+  _idleFrameCount = 0;
+  _displayLinkIdle = NO;
   _displayLink.paused = ![self isVisible];
 
   if (hidden) {
@@ -2697,7 +2794,9 @@ public:
   if (twoFingerDrag.state == UIGestureRecognizerStateBegan) {
     // With terrain, turn round the ground being looked at, not a sea-level point behind it.
     self.mbglMap.anchorCenterOnTerrain();
-    CGPoint midPoint = [twoFingerDrag translationInView:twoFingerDrag.view];
+    // The tilt from here on: not the distance it took to tell the gesture from a pinch
+    [twoFingerDrag setTranslation:CGPointZero inView:twoFingerDrag.view];
+    CGPoint midPoint = CGPointZero;
     // In the following if and for the first execution middlePoint
     // will be equal to dragGestureMiddlePoint and the resulting
     // gestureSlopeAngle will be 0º causing a small delay,
@@ -2729,9 +2828,7 @@ public:
     if (fabs(fingerSlopeAngle) < MLNHorizontalTiltToleranceDegrees &&
         fabs(gestureSlopeAngle) > 60.0) {
       CGFloat gestureDistance = middlePoint.y;
-      CGFloat slowdown = 2.0;
-
-      CGFloat pitchNew = initialPitch - (gestureDistance / slowdown);
+      CGFloat pitchNew = initialPitch - (gestureDistance / MLNTiltDragPointsPerDegree);
 
       CGPoint centerPoint = [self anchorPointForGesture:twoFingerDrag];
 

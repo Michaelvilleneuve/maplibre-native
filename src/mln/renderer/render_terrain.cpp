@@ -126,12 +126,13 @@ struct LoadedDEMTile {
     const DEMData* data;
 };
 
-std::vector<LoadedDEMTile> loadedDEMTiles(const RenderSource* demSource) {
-    std::vector<LoadedDEMTile> out;
-    std::unordered_set<UnwrappedTileID> seen;
+/// Calls visit(id, demData) for each of them, in the pyramid's order. Overscaled ids can share an
+/// unwrapped tile, visited once each: the first one is the one to keep.
+template <typename Visit>
+void visitLoadedDEMTiles(const RenderSource* demSource, Visit&& visit) {
     // Core builds without RTTI; a raster-dem render source is always a RenderTileSource.
     if (!demSource || demSource->baseImpl->type != style::SourceType::RasterDEM) {
-        return out;
+        return;
     }
     const auto* tileSource = static_cast<const RenderTileSource*>(demSource);
     for (const auto& [id, tile] : tileSource->getTilePyramid().getTiles()) {
@@ -147,14 +148,31 @@ std::vector<LoadedDEMTile> loadedDEMTiles(const RenderSource* demSource) {
         if (!demData.getImagePtr() || demData.getImagePtr()->size.isEmpty() || demData.dim <= 0) {
             continue;
         }
-        // Overscaled ids can share an unwrapped tile; the first one wins
-        const UnwrappedTileID unwrapped = id.toUnwrapped();
-        if (!seen.insert(unwrapped).second) {
-            continue;
-        }
-        out.push_back({.id = unwrapped, .data = &demData});
+        visit(id.toUnwrapped(), demData);
     }
+}
+
+std::vector<LoadedDEMTile> loadedDEMTiles(const RenderSource* demSource) {
+    std::vector<LoadedDEMTile> out;
+    std::unordered_set<UnwrappedTileID> seen;
+    visitLoadedDEMTiles(demSource, [&](const UnwrappedTileID& id, const DEMData& data) {
+        if (seen.insert(id).second) {
+            out.push_back({.id = id, .data = &data});
+        }
+    });
     return out;
+}
+
+/// The deepest loaded DEM tile that is this tile or an ancestor of it. Nothing allocated: the
+/// placement asks for each label point past its tile's edge.
+std::optional<LoadedDEMTile> deepestDEMTile(const RenderSource* demSource, const UnwrappedTileID& tileID) {
+    std::optional<LoadedDEMTile> best;
+    visitLoadedDEMTiles(demSource, [&](const UnwrappedTileID& id, const DEMData& data) {
+        if ((!best || id.canonical.z > best->id.canonical.z) && (id == tileID || tileID.isChildOf(id))) {
+            best = LoadedDEMTile{.id = id, .data = &data};
+        }
+    });
+    return best;
 }
 
 // Set by tests only (RenderTerrain::setLeaveOutEmptyTilesForTesting)
@@ -1074,14 +1092,7 @@ float RenderTerrain::getElevation(const UnwrappedTileID& tileID_, float x, float
     }
 
     // Deepest loaded DEM tile (with data) matching the requested tile or an ancestor of it
-    const LoadedDEMTile* best = nullptr;
-    const auto loaded = loadedDEMTiles(demSource);
-    for (const auto& candidate : loaded) {
-        if ((candidate.id == tileID || tileID.isChildOf(candidate.id)) &&
-            (!best || candidate.id.canonical.z > best->id.canonical.z)) {
-            best = &candidate;
-        }
-    }
+    const auto best = deepestDEMTile(demSource, tileID);
     if (!best) {
         return 0.0f;
     }
@@ -1098,14 +1109,7 @@ std::optional<std::function<float(const Point<float>&)>> RenderTerrain::elevatio
     if (!demSource || !isEnabled()) {
         return std::nullopt;
     }
-    const LoadedDEMTile* best = nullptr;
-    const auto loaded = loadedDEMTiles(demSource);
-    for (const auto& candidate : loaded) {
-        if ((candidate.id == tileID || tileID.isChildOf(candidate.id)) &&
-            (!best || candidate.id.canonical.z > best->id.canonical.z)) {
-            best = &candidate;
-        }
-    }
+    const auto best = deepestDEMTile(demSource, tileID);
     if (!best) {
         // No DEM tile covers the whole tile, as for a tile shallower than the DEM cover when no
         // ancestor has loaded: read the deepest loaded tile under each point from the height copy
@@ -1208,15 +1212,13 @@ std::optional<double> RenderTerrain::getElevationForLatLng(const LatLng& latLng,
         return std::nullopt;
     }
     // Deepest loaded DEM tile with data that contains the point
-    const LoadedDEMTile* best = nullptr;
+    std::optional<LoadedDEMTile> best;
     double bestX = 0;
     double bestY = 0;
-    const auto loaded = loadedDEMTiles(demSource);
-    for (const auto& candidate : loaded) {
-        const UnwrappedTileID& id = candidate.id;
+    visitLoadedDEMTiles(demSource, [&](const UnwrappedTileID& id, const DEMData& data) {
         const auto z = static_cast<int32_t>(id.canonical.z);
         if (best && std::cmp_less_equal(z, best->id.canonical.z)) {
-            continue;
+            return;
         }
         // The integer-zoom overload projects into tile units (world size 2^z), not pixels.
         const Point<double> world = Projection::project(latLng, z);
@@ -1224,12 +1226,12 @@ std::optional<double> RenderTerrain::getElevationForLatLng(const LatLng& latLng,
         const double tx = world.x - (static_cast<double>(id.canonical.x) + static_cast<double>(id.wrap) * tilesAcross);
         const double ty = world.y - static_cast<double>(id.canonical.y);
         if (tx < 0.0 || tx >= 1.0 || ty < 0.0 || ty >= 1.0) {
-            continue;
+            return;
         }
-        best = &candidate;
+        best = LoadedDEMTile{.id = id, .data = &data};
         bestX = tx * util::EXTENT;
         bestY = ty * util::EXTENT;
-    }
+    });
     if (!best) {
         return std::nullopt;
     }
@@ -1487,18 +1489,24 @@ void RenderTerrain::generateMesh(gfx::Context& /*context*/) {
             addVert(x * step, y * step, 0);
         }
     }
-    for (size_t y = 0; y < gridSize; ++y) {
-        for (size_t x = 0; x < gridSize; ++x) {
-            const uint16_t topLeft = static_cast<uint16_t>(y * vps + x);
-            const uint16_t topRight = static_cast<uint16_t>(topLeft + 1);
-            const uint16_t bottomLeft = static_cast<uint16_t>((y + 1) * vps + x);
-            const uint16_t bottomRight = static_cast<uint16_t>(bottomLeft + 1);
-            indices.push_back(topLeft);
-            indices.push_back(bottomLeft);
-            indices.push_back(topRight);
-            indices.push_back(topRight);
-            indices.push_back(bottomLeft);
-            indices.push_back(bottomRight);
+    // In narrow columns rather than whole rows: a row's vertices are then still in the GPU's
+    // post-transform cache when the next row reuses them, each shaded (4 DEM reads) about once
+    // rather than twice. The triangles are the same.
+    constexpr size_t columnSize = 8;
+    for (size_t column = 0; column < gridSize; column += columnSize) {
+        for (size_t y = 0; y < gridSize; ++y) {
+            for (size_t x = column; x < std::min(column + columnSize, gridSize); ++x) {
+                const uint16_t topLeft = static_cast<uint16_t>(y * vps + x);
+                const uint16_t topRight = static_cast<uint16_t>(topLeft + 1);
+                const uint16_t bottomLeft = static_cast<uint16_t>((y + 1) * vps + x);
+                const uint16_t bottomRight = static_cast<uint16_t>(bottomLeft + 1);
+                indices.push_back(topLeft);
+                indices.push_back(bottomLeft);
+                indices.push_back(topRight);
+                indices.push_back(topRight);
+                indices.push_back(bottomLeft);
+                indices.push_back(bottomRight);
+            }
         }
     }
 

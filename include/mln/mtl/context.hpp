@@ -16,8 +16,10 @@
 
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <tuple>
+#include <array>
 #include <vector>
 
 namespace mln {
@@ -83,7 +85,17 @@ public:
     /// Called at the end of a frame.
     void performCleanup() override;
 
-    void reduceMemoryUsage() override {}
+    void reduceMemoryUsage() override { retiredBuffers.clear(); }
+
+    /// A buffer of exactly this size whose contents the GPU no longer reads, or a new one.
+    /// An updated buffer is replaced rather than written over, as the frames before it may still
+    /// be drawing from it: the ones replaced come back here (retireBuffer) once those frames are
+    /// done, instead of being allocated, zeroed and mapped again at each frame. Render thread.
+    MTLBufferPtr takeBuffer(std::size_t size, MTL::ResourceOptions usage);
+    void retireBuffer(MTLBufferPtr&&, MTL::ResourceOptions usage);
+
+    /// One of the frame's command buffers, about to be committed: the screen's, or an offscreen target's
+    void trackFrame(MTL::CommandBuffer&);
 
     gfx::UniqueDrawableBuilder createDrawableBuilder(std::string name) override;
     gfx::UniformBufferPtr createUniformBuffer(const void* data,
@@ -225,6 +237,27 @@ private:
     const gfx::Renderable* stencilStateRenderable = nullptr;
 
     UniformBufferArray globalUniformBuffers;
+
+    struct RetiredBuffer {
+        MTLBufferPtr buffer;
+        MTL::ResourceOptions usage;
+        /// the frame it may last be read in
+        uint64_t frame;
+    };
+    std::vector<RetiredBuffer> retiredBuffers;
+    uint64_t currentFrame = 1;
+    /// The frames whose command buffers the GPU has yet to finish, one entry each: they may finish in
+    /// another order than committed. Shared with the completion handlers, which may outlive this.
+    using DepthStencilKey = std::array<uint32_t, 9>;
+    mutable std::map<DepthStencilKey, MTLDepthStencilStatePtr> depthStencilStates;
+
+    struct FramesInFlight {
+        std::mutex mutex;
+        std::vector<uint64_t> frames;
+    };
+    std::shared_ptr<FramesInFlight> framesInFlight = std::make_shared<FramesInFlight>();
+    /// The first frame the GPU may still be reading from, the one being made at most
+    uint64_t firstFrameInFlight() const;
 };
 
 } // namespace mtl

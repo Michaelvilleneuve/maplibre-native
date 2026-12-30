@@ -87,14 +87,16 @@ bool ImageManager::updateImage(Immutable<style::Image::Impl> image_) {
     return sizeChanged || sdfChanged;
 }
 
-void ImageManager::removeImage(const std::string& id) {
+bool ImageManager::removeImage(const std::string& id) {
     std::scoped_lock readWriteLock(rwLock);
     auto it = images.find(id);
     assert(it != images.end());
 
     // Reduce cache size for requested images.
+    bool inUse = true;
     auto requestedIt = requestedImages.find(it->second->id);
     if (requestedIt != requestedImages.end()) {
+        inUse = !requestedIt->second.empty();
         assert(requestedImagesCacheSize >= it->second->image.bytes());
         requestedImagesCacheSize -= it->second->image.bytes();
         requestedImages.erase(requestedIt);
@@ -103,6 +105,7 @@ void ImageManager::removeImage(const std::string& id) {
     images.erase(it);
     mutate(availableImages, [&](auto& ids) { ids.erase(id); });
     updatedImageVersions.erase(id);
+    return inUse;
 }
 
 const style::Image::Impl* ImageManager::getImage(const std::string& id) const {

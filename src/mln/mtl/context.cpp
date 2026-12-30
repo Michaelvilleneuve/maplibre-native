@@ -65,6 +65,7 @@ Context::~Context() noexcept {
         globeClipMaskUniformsBuffer.reset();
         globeClipMeshes.clear();
         stencilStateRenderable = nullptr;
+        retiredBuffers.clear();
 
         for (size_t i = 0; i < globalUniformBuffers.allocatedSize(); i++) {
             globalUniformBuffers.set(i, nullptr);
@@ -93,7 +94,64 @@ void Context::beginFrame() {
     backend.getThreadPool().runRenderJobs();
 }
 
-void Context::endFrame() {}
+namespace {
+/// A retired buffer not taken again for this many frames is let go
+constexpr uint64_t retiredBufferFrames = 30;
+} // namespace
+
+void Context::endFrame() {
+    ++currentFrame;
+    std::erase_if(retiredBuffers,
+                  [&](const auto& retired) { return retired.frame + retiredBufferFrames < currentFrame; });
+    // (a command buffer let go without being committed, no drawable for it: never told as completed)
+    const std::lock_guard lock(framesInFlight->mutex);
+    std::erase_if(framesInFlight->frames, [&](const auto frame) { return frame + retiredBufferFrames < currentFrame; });
+}
+
+uint64_t Context::firstFrameInFlight() const {
+    const std::lock_guard lock(framesInFlight->mutex);
+    const auto& frames = framesInFlight->frames;
+    return frames.empty() ? currentFrame : std::min(currentFrame, *std::min_element(frames.begin(), frames.end()));
+}
+
+MTLBufferPtr Context::takeBuffer(const std::size_t size, const MTL::ResourceOptions usage) {
+    const auto inFlight = firstFrameInFlight();
+    const auto found = std::find_if(retiredBuffers.begin(), retiredBuffers.end(), [&](const auto& retired) {
+        return retired.frame < inFlight && retired.usage == usage && retired.buffer->length() == size;
+    });
+    if (found != retiredBuffers.end()) {
+        auto buffer = std::move(found->buffer);
+        retiredBuffers.erase(found);
+        return buffer;
+    }
+    auto buffer = NS::TransferPtr(backend.getDevice()->newBuffer(size, usage));
+    if (buffer) {
+        stats.totalBufferObjs++;
+    }
+    return buffer;
+}
+
+void Context::retireBuffer(MTLBufferPtr&& buffer, const MTL::ResourceOptions usage) {
+    if (buffer) {
+        retiredBuffers.push_back({.buffer = std::move(buffer), .usage = usage, .frame = currentFrame});
+    }
+}
+
+void Context::trackFrame(MTL::CommandBuffer& commandBuffer) {
+    {
+        const std::lock_guard lock(framesInFlight->mutex);
+        framesInFlight->frames.push_back(currentFrame);
+    }
+    commandBuffer.addCompletedHandler(
+        MTL::HandlerFunction([inFlight = framesInFlight, frame = currentFrame](MTL::CommandBuffer*) {
+            const std::lock_guard lock(inFlight->mutex);
+            auto& frames = inFlight->frames;
+            const auto it = std::find(frames.begin(), frames.end(), frame);
+            if (it != frames.end()) {
+                frames.erase(it);
+            }
+        }));
+}
 
 std::unique_ptr<gfx::CommandEncoder> Context::createCommandEncoder() {
     return std::make_unique<CommandEncoder>(*this);
@@ -743,38 +801,60 @@ void applyStencilMode(const gfx::StencilMode& stencilMode, MTL::StencilDescripto
 MTLDepthStencilStatePtr Context::makeDepthStencilState(const gfx::DepthMode& depthMode,
                                                        const gfx::StencilMode& stencilMode,
                                                        const gfx::Renderable& renderable) const {
+    // Setting depth/stencil properties when the corresponding target textures aren't set causes, e.g.:
+    // `Draw Errors Validation MTLDepthStencilDescriptor sets depth test but MTLRenderPassDescriptor has a nil
+    // depthAttachment texture`
+    const auto& renderableResource = renderable.getResource<RenderableResource>();
+    const auto& rpd = renderableResource.getRenderPassDescriptor();
+    const bool hasDepth = rpd && rpd->depthAttachment() && rpd->depthAttachment()->texture();
+    const bool hasStencil = rpd && rpd->stencilAttachment() && rpd->stencilAttachment()->texture();
+
+    // A few states serve every drawable, and each was asked of the device again for every drawable of every
+    // frame. Everything the descriptor is made from is in the key (the reference value is the encoder's).
+    DepthStencilKey key{};
+    if (hasDepth) {
+        key[0] = 1;
+        key[1] = static_cast<uint32_t>(depthMode.func);
+        key[2] = static_cast<uint32_t>(depthMode.mask);
+    }
+    if (hasStencil) {
+        key[3] = 1;
+        mapbox::util::apply_visitor(
+            [&](const auto& test) {
+                key[4] = static_cast<uint32_t>(test.func);
+                key[5] = test.mask;
+            },
+            stencilMode.test);
+        key[6] = static_cast<uint32_t>(stencilMode.fail);
+        key[7] = static_cast<uint32_t>(stencilMode.depthFail);
+        key[8] = static_cast<uint32_t>(stencilMode.pass);
+    }
+    if (const auto it = depthStencilStates.find(key); it != depthStencilStates.end()) {
+        return it->second;
+    }
+
     auto depthStencilDescriptor = NS::TransferPtr(MTL::DepthStencilDescriptor::alloc()->init());
     if (!depthStencilDescriptor) {
         return {};
     }
-
-    auto& device = backend.getDevice();
-    const auto& renderableResource = renderable.getResource<RenderableResource>();
-    if (const auto& rpd = renderableResource.getRenderPassDescriptor()) {
-        // Setting depth/stencil properties when the corresponding target textures aren't set causes, e.g.:
-        // `Draw Errors Validation MTLDepthStencilDescriptor sets depth test but MTLRenderPassDescriptor has a nil
-        // depthAttachment texture`
-        if (auto* depthTarget = rpd->depthAttachment()) {
-            if (depthTarget->texture()) {
-                applyDepthMode(depthMode, depthStencilDescriptor.get());
-            }
+    if (hasDepth) {
+        applyDepthMode(depthMode, depthStencilDescriptor.get());
+    }
+    if (hasStencil) {
+        auto stencilDescriptor = NS::TransferPtr(MTL::StencilDescriptor::alloc()->init());
+        if (!stencilDescriptor) {
+            return {};
         }
-        if (auto* stencilTarget = rpd->stencilAttachment()) {
-            if (stencilTarget->texture()) {
-                auto stencilDescriptor = NS::TransferPtr(MTL::StencilDescriptor::alloc()->init());
-                if (!stencilDescriptor) {
-                    return {};
-                }
-
-                applyStencilMode(stencilMode, stencilDescriptor.get());
-
-                depthStencilDescriptor->setFrontFaceStencil(stencilDescriptor.get());
-                depthStencilDescriptor->setBackFaceStencil(stencilDescriptor.get());
-            }
-        }
+        applyStencilMode(stencilMode, stencilDescriptor.get());
+        depthStencilDescriptor->setFrontFaceStencil(stencilDescriptor.get());
+        depthStencilDescriptor->setBackFaceStencil(stencilDescriptor.get());
     }
 
-    return NS::TransferPtr(device->newDepthStencilState(depthStencilDescriptor.get()));
+    auto state = NS::TransferPtr(backend.getDevice()->newDepthStencilState(depthStencilDescriptor.get()));
+    if (state) {
+        depthStencilStates.emplace(key, state);
+    }
+    return state;
 }
 
 void Context::bindGlobalUniformBuffers(gfx::RenderPass& renderPass) const noexcept {

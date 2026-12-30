@@ -44,7 +44,8 @@ public:
 
     void addImage(Immutable<style::Image::Impl>);
     bool updateImage(Immutable<style::Image::Impl>);
-    void removeImage(const std::string&);
+    /// False for an image the client gave on demand and that no tile uses any more: nothing to lay out again.
+    bool removeImage(const std::string&);
 
     void getImages(ImageRequestor&, ImageRequestPair&&);
     void removeRequestor(ImageRequestor&);
