@@ -39,6 +39,7 @@ public:
         return RasterLayoutVertex{.a1 = {{p.x, p.y}}, .a2 = {{t.x, t.y}}};
     }
 
+    /// Let go by RenderRasterLayer once a tile's texture has it: the texture is then all there is
     std::shared_ptr<PremultipliedImage> image;
     gfx::Texture2DPtr texture2d;
     TileMask mask{{0, 0, 0}};

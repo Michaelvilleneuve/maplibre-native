@@ -165,7 +165,7 @@ void RenderRasterLayer::update(gfx::ShaderRegistry& shaders,
     };
 
     const auto setTextures = [&](gfx::UniqueDrawableBuilder& builder, RasterBucket& bucket) {
-        if (bucket.image) {
+        if (bucket.hasData()) {
             if (!bucket.texture2d) {
                 if (auto tex = context.createTexture2D()) {
                     tex->setImage(bucket.image);
@@ -373,9 +373,15 @@ void RenderRasterLayer::update(gfx::ShaderRegistry& shaders,
                 builder = createBuilder();
             }
 
-            if (bucket.image && !builder->getTexture(idRasterImage0Texture) &&
+            if (bucket.hasData() && !builder->getTexture(idRasterImage0Texture) &&
                 !builder->getTexture(idRasterImage1Texture)) {
                 setTextures(builder, bucket);
+                // The texture holds the image until it is uploaded, then lets it go. Kept by the bucket too,
+                // every tile's decoded pixels stayed in memory beside its texture for as long as the tile.
+                // (An image source's bucket keeps its own: compared with the source's to tell a new one.)
+                if (bucket.texture2d) {
+                    bucket.image.reset();
+                }
             };
 
             buildVertexData(builder, /*drawable=*/nullptr, bucket, tileID);
